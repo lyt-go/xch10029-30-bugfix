@@ -19,6 +19,7 @@ class Store:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS modules (name TEXT PRIMARY KEY, records TEXT NOT NULL)"
             )
+            db.execute("CREATE TABLE IF NOT EXISTS sequences (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
             db.executemany(
                 "INSERT OR IGNORE INTO modules VALUES (?,?)",
                 [
@@ -31,19 +32,42 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def edit(self, *modules: str):
+        """在一个写事务里编辑一个或多个模块。
+
+        多个模块共用同一快照，事务提交时才落盘；这样跨模块的状态流转
+        （例如位移纠正同时改写预警证据、派车裁决占用唯一名额）要么全部
+        生效、要么全部回滚，不会留下半截结论。
+        """
+        modules = tuple(dict.fromkeys(modules))
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module) for module in modules}
+            token = self.active.set((db, records))
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                for module in modules:
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(records[module], ensure_ascii=False), module),
+                    )
             finally:
                 self.active.reset(token)
+
+    @contextmanager
+    def sequence_guard(self, *names: str):
+        """在独立事务中一次性取号，用于生成唯一的受理号/派工单号。"""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            values = {}
+            for name in names:
+                row = db.execute("SELECT value FROM sequences WHERE name=?", (name,)).fetchone()
+                values[name] = (row[0] if row else 0) + 1
+                if row:
+                    db.execute("UPDATE sequences SET value=? WHERE name=?", (values[name], name))
+                else:
+                    db.execute("INSERT INTO sequences VALUES (?,?)", (name, values[name]))
+            yield values
 
     @staticmethod
     def read(db, module):
@@ -58,8 +82,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 
@@ -189,9 +215,13 @@ class Store:
         all_devices = self.rows("monitor_device")
         abnormal_devices = [d for d in all_devices if d.get("abnormal")]
 
-        # 异常位移数据
+        # 异常位移数据：只按当前实际状态统计，已纠正为正常范围的读数不再计入。
         all_displacement = self.rows("displacement_data")
         critical_displacement = [d for d in all_displacement if d.get("status") in ("加速变形", "临滑预警")]
+        corrected_displacement = [
+            d for d in all_displacement
+            if d.get("status") in ("正常范围", "已采集")
+        ]
 
         # 暴雨/特大暴雨降雨记录
         all_rainfall = self.rows("rainfall_record")
@@ -217,6 +247,7 @@ class Store:
             "warning_levels": warning_levels,
             "abnormal_devices": len(abnormal_devices),
             "critical_displacement": len(critical_displacement),
+            "normalized_displacement": len(corrected_displacement),
             "heavy_rain_stations": len(heavy_rain),
             "active_relocate": len(active_relocate),
             "urgent_inspects": len(urgent_inspects),
@@ -224,6 +255,8 @@ class Store:
             "high_risk_details": high_risk,
             "active_warning_details": active_warnings,
             "critical_displacement_details": critical_displacement,
+            "corrected_displacement_details": corrected_displacement,
+            "correction_checklists": self.rows("displacement_correction"),
             "urgent_inspect_details": urgent_inspects,
         }
 

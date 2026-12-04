@@ -45,8 +45,11 @@ class BaseModuleService:
         return store.find(self.MODULE, entry_id)
 
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-        with store.edit(self.MODULE):
+        with store.edit(self.MODULE, *self._create_modules()):
             return self._create_entry(values)
+
+    def _create_modules(self) -> tuple[str, ...]:
+        return ()
 
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
@@ -61,14 +64,28 @@ class BaseModuleService:
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
+        extras = {
+            key: value for key, value in values.items()
+            if key not in self.LIST_FIELDS and key not in ("id", "status", "pending", "abnormal")
+        }
+        entry.update(extras)
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        modules = self._action_modules(action)
+        with store.edit(self.MODULE, *modules):
+            return self._run_action(entry_id, action, values or {})
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _action_modules(self, action: str) -> tuple[str, ...]:
+        """动作需要连带写入的模块；默认只改本模块。"""
+        return ()
+
+    def _run_action(
+        self, entry_id: int, action: str, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
@@ -83,10 +100,41 @@ class BaseModuleService:
             if any(row.get(field) == entry[field] and row['status'] == hold['source_status']
                    for row in store.rows(hold['source'])):
                 return None, hold['message']
+        rejected, message = self._before_transition(entry, action, target)
+        if rejected:
+            return None, message
+        previous_status = entry.get("status")
+        self._transition(entry, action, target, previous_status, values)
         entry["status"] = target
-        entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
+        entry["pending"] = self._is_pending(target)
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
-        return entry, f"{self.ENTITY}已{action}"
+        result = self._after_transition(entry, action, target, previous_status)
+        return entry, result or f"{self.ENTITY}已{action}"
+
+    def _is_pending(self, target: str) -> bool:
+        return target not in ("已确认", self.STATUS_ORDER[-1])
+
+    def _before_transition(
+        self, entry: dict[str, Any], action: str, target: str
+    ) -> tuple[bool, str]:
+        """返回 (是否拒绝, 拒绝原因)；默认不设额外校验。"""
+        return False, ""
+
+    def _transition(
+        self,
+        entry: dict[str, Any],
+        action: str,
+        target: str,
+        previous: Any,
+        values: dict[str, Any],
+    ) -> None:
+        """动作副作用；默认无。"""
+
+    def _after_transition(
+        self, entry: dict[str, Any], action: str, target: str, previous: Any
+    ) -> str:
+        """动作完成后生成回执文案；返回空串则用默认文案。"""
+        return ""
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""

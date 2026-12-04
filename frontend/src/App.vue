@@ -5,6 +5,8 @@
       <nav class="nav-list">
         <RouterLink to="/" class="nav-item">运营概览</RouterLink>
         <RouterLink to="/risk" class="nav-item">风险仪表板</RouterLink>
+        <RouterLink to="/evidence" class="nav-item">预警证据复核</RouterLink>
+        <RouterLink to="/dispatch" class="nav-item">派车核定</RouterLink>
         <RouterLink v-for="item in navItems" :key="item.path" :to="item.path" class="nav-item">
           {{ item.label }}
         </RouterLink>
@@ -39,5 +41,8 @@ const navItems = [
   { label: "卫星InSAR", path: "/satellite_insar" },
   { label: "科普宣传", path: "/public_education" },
   { label: "值班安排", path: "/duty_schedule" },
+  { label: "位移纠正核对单", path: "/displacement_correction" },
+  { label: "现场核验受理", path: "/verification_service" },
+  { label: "派工单", path: "/dispatch_order" },
 ]
 </script>

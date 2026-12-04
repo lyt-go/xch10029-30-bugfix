@@ -8,6 +8,15 @@ export type EntryRow = {
   [field: string]: string | number | boolean
 }
 
+/** 详情接口会附加跨模块核算结果（数组/对象），允许更宽的索引。 */
+export type DetailRow = {
+  id: number
+  status: string
+  pending: boolean
+  abnormal: boolean
+  [field: string]: any
+}
+
 export type ModuleMeta = {
   key: string
   name: string
@@ -19,6 +28,7 @@ export type ModuleMeta = {
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
   metrics: string[]
+  detail?: 'warning'
 }
 
 export type PageResult = {

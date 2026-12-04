@@ -251,3 +251,18 @@ h2 {
     max-height: 90dvh;
   }
 }
+/* 预警证据复核与派车核定 */
+.evidence-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+.evidence-card h3 { margin: 0 0 4px; font-size: 18px; }
+.evidence-card h4 { margin: 18px 0 8px; font-size: 14px; color: #344e40; }
+.detail-modal { width: min(900px, 100%); }
+.record-grid { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; margin: 8px 0 4px; }
+.record-grid dt { color: var(--muted); font-size: 12px; }
+.record-grid dd { margin: 0; font-size: 13px; }
+.evidence-block { border-top: 1px dashed var(--border); padding-top: 8px; margin-top: 8px; }

@@ -49,6 +49,92 @@ def risk_dashboard() -> dict[str, Any]:
     return store.risk_dashboard()
 
 
+@router.get("/evidence/overview")
+def evidence_overview() -> dict[str, Any]:
+    """值班人复核用：所有预警的证据核算、位移纠正核对单与派车核定。"""
+    from app.evidence import dispatch_adjudication, warning_evidence
+
+    warnings = []
+    for warning in store.rows("early_warning"):
+        evidence = warning_evidence(warning)
+        item = dict(evidence)
+        item["派车核定"] = dispatch_adjudication(evidence["预警编号"])
+        warnings.append(item)
+    return {
+        "warnings": warnings,
+        "correction_checklists": store.rows("displacement_correction"),
+        "acceptances": store.rows("verification_service"),
+        "dispatch_orders": store.rows("dispatch_order"),
+    }
+
+
+@router.get("/evidence/warning/{warning_no}")
+def warning_evidence_detail(warning_no: str) -> dict[str, Any]:
+    """预警证据复核：原发布依据、位移纠正记录、有效/失效/未证实路段。"""
+    from app.evidence import warning_evidence
+
+    warning = next(
+        (w for w in store.rows("early_warning") if str(w.get("预警编号")) == warning_no),
+        None,
+    )
+    if warning is None:
+        raise HTTPException(status_code=404, detail=f"预警 {warning_no} 不存在")
+    return warning_evidence(warning)
+
+
+@router.get("/evidence/displacement/{data_id}")
+def displacement_evidence_detail(data_id: int) -> dict[str, Any]:
+    """按位移数据回溯它参与过的预警与纠正。"""
+    from app.evidence import warning_evidence
+
+    displacement = store.find("displacement_data", data_id)
+    if displacement is None:
+        raise HTTPException(status_code=404, detail=f"位移数据 {data_id} 不存在")
+    device = str(displacement.get("关联设备", ""))
+    results = []
+    for warning in store.rows("early_warning"):
+        bases = warning.get("依据来源") or []
+        if not any(
+            str(base.get("来源编号", "")) == device
+            or str(base.get("数据ID", "")) == str(displacement.get("id"))
+            for base in bases
+        ):
+            continue
+        results.append(warning_evidence(warning))
+    return {
+        "位移数据": displacement,
+        "预警依据核算": results,
+        "预警状态": displacement.get("status"),
+        "异常计数": displacement.get("status") in ("加速变形", "临滑预警"),
+    }
+
+
+@router.get("/dispatch/EW-{warning_no}/adjudication")
+def dispatch_adjudication_detail(warning_no: str) -> dict[str, Any]:
+    """按位移纠正核对单核定实际派出的班组与路段。"""
+    from app.evidence import dispatch_adjudication
+
+    warning_no = f"EW-{warning_no}" if not warning_no.upper().startswith("EW-") else warning_no
+    exists = any(
+        str(w.get("预警编号")) == warning_no for w in store.rows("early_warning")
+    )
+    if not exists:
+        raise HTTPException(status_code=404, detail=f"预警 {warning_no} 不存在")
+    return dispatch_adjudication(warning_no)
+
+
+@router.get("/dispatch/adjudication/{warning_no}")
+def dispatch_adjudication_by_number(warning_no: str) -> dict[str, Any]:
+    from app.evidence import dispatch_adjudication
+
+    exists = any(
+        str(w.get("预警编号")) == warning_no for w in store.rows("early_warning")
+    )
+    if not exists:
+        raise HTTPException(status_code=404, detail=f"预警 {warning_no} 不存在")
+    return dispatch_adjudication(warning_no)
+
+
 @router.get("/dashboard/hazard-points")
 def hazard_points_summary() -> dict[str, Any]:
     """隐患点全局汇总：列出所有隐患点及其关联模块统计。"""
@@ -291,5 +377,6 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok is not None, message=message, entry=entry)
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), payload.values)
+    return ActionResult(ok=entry is not None, message=message, entry=entry)
